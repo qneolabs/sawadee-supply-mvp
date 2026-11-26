@@ -16,4 +16,13 @@ Sawadee Supply is a transparent, buyer-side sourcing agency bridging Thailand an
 - **Deployment:** TBD
 
 ## Setup / Run Instructions
-*(To be added after the Next.js app is initialized)*
+```bash
+npm install
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000).
+
+The PostgreSQL schema lives in `database/schema.sql`; the app currently logs the
+completed engagement record to the browser console until the database connection
+is added.
