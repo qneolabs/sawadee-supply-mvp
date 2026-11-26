@@ -23,3 +23,5 @@ evidence/*
 next-env.d.ts
 *.tsbuildinfo
 npm-debug.log*
+
+/app/generated/prisma

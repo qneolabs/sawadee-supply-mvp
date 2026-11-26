@@ -23,6 +23,34 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-The PostgreSQL schema lives in `database/schema.sql`; the app currently logs the
-completed engagement record to the browser console until the database connection
-is added.
+The PostgreSQL schema lives in `database/schema.sql` and is applied through
+Prisma. The form POSTs to `/api/engagements` and stores the Engagement, Factory,
+Negotiation, and Order records in the `sawadee` schema.
+
+## Database Setup
+
+1. Copy `.env.example` to `.env` and set `DATABASE_URL`. Include
+   `?schema=sawadee`.
+2. Generate the Prisma client and apply the canonical migration:
+
+```bash
+npx prisma generate
+npm run db:migrate
+```
+
+3. Start the app:
+
+```bash
+npm run dev
+```
+
+If the database was already created directly from `database/schema.sql`, baseline
+the migration instead of applying it:
+
+```bash
+npx prisma migrate resolve --applied 20261126110000_init
+```
+
+Prisma owns the typed client, while `prisma/migrations/20261126110000_init/migration.sql`
+remains the canonical database definition for generated columns, checks,
+triggers, and the reporting view.

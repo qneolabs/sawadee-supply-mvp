@@ -1,0 +1,321 @@
+// Sawadee Supply — Prisma schema for the existing PostgreSQL schema in
+// `database/schema.sql`.
+//
+// The SQL file remains the canonical definition for:
+//   * generated columns (factory_invoice_thb, freight_thb, insurance_thb,
+//     duty_amount_thb, vat_amount_thb, landed_cost_thb)
+//   * CHECK constraints
+//   * updated_at triggers
+//   * the v_engagement_landed_cost view
+//
+// Prisma cannot write generated columns or express those database constraints
+// in its data model.  The generated columns are therefore present here with
+// `@ignore` so the model still documents the complete table shape, while the
+// initial migration runs the canonical SQL.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["sawadee"]
+}
+
+enum EngagementStatus {
+  draft
+  sourcing
+  negotiating
+  ordered
+  inspecting
+  declared
+  closed
+  cancelled
+
+  @@map("engagement_status")
+  @@schema("sawadee")
+}
+
+enum IncotermCode {
+  EXW
+  FCA
+  FAS
+  FOB
+  CFR
+  CIF
+  CPT
+  CIP
+  DAP
+  DPU
+  DDP
+
+  @@map("incoterm_code")
+  @@schema("sawadee")
+}
+
+enum NegotiationStatus {
+  draft
+  quoted
+  counter_offered
+  agreed
+  rejected
+  expired
+
+  @@map("negotiation_status")
+  @@schema("sawadee")
+}
+
+enum OrderStatus {
+  draft
+  placed
+  in_production
+  ready_to_ship
+  shipped
+  arrived
+  customs_cleared
+  delivered
+  cancelled
+
+  @@map("order_status")
+  @@schema("sawadee")
+}
+
+enum InspectionKind {
+  pre_production
+  during_production
+  pre_shipment
+  container_loading
+
+  @@map("inspection_kind")
+  @@schema("sawadee")
+}
+
+enum InspectionResult {
+  pending
+  passed
+  passed_with_findings
+  failed
+  not_applicable
+
+  @@map("inspection_result")
+  @@schema("sawadee")
+}
+
+enum FeeMethod {
+  percentage
+  fixed
+
+  @@map("fee_method")
+  @@schema("sawadee")
+}
+
+enum DutyBasisKind {
+  cif
+  customs_assessed
+  other
+
+  @@map("duty_basis_kind")
+  @@schema("sawadee")
+}
+
+model Factory {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  factoryCode  String?   @unique(map: "factories_factory_code_key") @map("factory_code")
+  legalNameEn  String    @map("legal_name_en")
+  legalNameZh  String?   @map("legal_name_zh")
+  uscc         String?   @unique(map: "factories_uscc_key") @db.Char(18)
+  countryCode  String    @default("CN") @map("country_code") @db.Char(2)
+  province     String?
+  city         String?
+  address      String?
+  contactName  String?   @map("contact_name")
+  contactEmail String?   @map("contact_email")
+  contactPhone String?   @map("contact_phone")
+  isVerified   Boolean   @default(false) @map("is_verified")
+  verifiedOn   DateTime? @map("verified_on") @db.Date
+  notes        String?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  engagements Engagement[]
+
+  @@map("factories")
+  @@schema("sawadee")
+}
+
+model Engagement {
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  engagementNo     String           @unique(map: "engagements_engagement_no_key") @map("engagement_no")
+  title            String
+  clientName       String           @map("client_name")
+  clientReference  String?          @map("client_reference")
+  factoryId        String           @map("factory_id") @db.Uuid
+  status           EngagementStatus @default(draft)
+  incoterm         IncotermCode     @default(FOB)
+  incotermLocation String?          @map("incoterm_location")
+  openedOn         DateTime         @default(now()) @map("opened_on") @db.Date
+  closedOn         DateTime?        @map("closed_on") @db.Date
+  notes            String?
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  factory     Factory      @relation(fields: [factoryId], references: [id], onDelete: Restrict, map: "engagements_factory_id_fkey")
+  negotiation Negotiation?
+  order       Order?
+  inspection  Inspection?
+  declaration Declaration?
+
+  @@unique([id, factoryId], map: "engagements_id_factory_uk")
+  @@index([factoryId], map: "engagements_factory_idx")
+  @@index([status], map: "engagements_status_idx")
+  @@map("engagements")
+  @@schema("sawadee")
+}
+
+model Negotiation {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  engagementId     String            @unique(map: "negotiations_engagement_id_key") @map("engagement_id") @db.Uuid
+  roundNo          Int               @default(1) @map("round_no")
+  status           NegotiationStatus @default(draft)
+  quotedCurrency   String            @default("CNY") @map("quoted_currency") @db.Char(3)
+  quotedUnitPrice  Decimal?          @map("quoted_unit_price") @db.Decimal(18, 4)
+  quotedQuantity   Decimal?          @map("quoted_quantity") @db.Decimal(18, 3)
+  targetUnitPrice  Decimal?          @map("target_unit_price") @db.Decimal(18, 4)
+  agreedUnitPrice  Decimal?          @map("agreed_unit_price") @db.Decimal(18, 4)
+  agreedQuantity   Decimal?          @map("agreed_quantity") @db.Decimal(18, 3)
+  incoterm         IncotermCode      @default(FOB)
+  incotermLocation String?           @map("incoterm_location")
+  paymentTerms     String?           @map("payment_terms")
+  leadTimeDays     Int?              @map("lead_time_days")
+  sampleApproved   Boolean           @default(false) @map("sample_approved")
+  sampleReference  String?           @map("sample_reference")
+  agreedOn         DateTime?         @map("agreed_on") @db.Date
+  notes            String?
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade, map: "negotiations_engagement_id_fkey")
+
+  @@map("negotiations")
+  @@schema("sawadee")
+}
+
+model Order {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  engagementId     String       @unique(map: "orders_engagement_id_key") @map("engagement_id") @db.Uuid
+  orderNo          String       @unique(map: "orders_order_no_key") @map("order_no")
+  orderDate        DateTime     @default(now()) @map("order_date") @db.Date
+  status           OrderStatus  @default(draft)
+  incoterm         IncotermCode @default(FOB)
+  incotermLocation String?      @map("incoterm_location")
+
+  factoryInvoiceNo   String   @map("factory_invoice_no")
+  factoryInvoiceDate DateTime @map("factory_invoice_date") @db.Date
+  invoiceCurrency    String   @default("CNY") @map("invoice_currency") @db.Char(3)
+  invoiceAmount      Decimal  @map("invoice_amount") @db.Decimal(18, 2)
+  fxRateToThb        Decimal  @map("fx_rate_to_thb") @db.Decimal(18, 8)
+  fxRateDate         DateTime @map("fx_rate_date") @db.Date
+  fxRateSource       String?  @map("fx_rate_source")
+  factoryInvoiceThb  Decimal? @map("factory_invoice_thb") @ignore @db.Decimal(18, 2)
+
+  sawadeeFeeMethod      FeeMethod @default(percentage) @map("sawadee_fee_method")
+  sawadeeFeeRate        Decimal?  @map("sawadee_fee_rate") @db.Decimal(9, 6)
+  sawadeeFeeAmountThb   Decimal   @map("sawadee_fee_amount_thb") @db.Decimal(18, 2)
+  sawadeeFeeInDutyBasis Boolean   @default(false) @map("sawadee_fee_in_duty_basis")
+  sawadeeFeeNote        String?   @map("sawadee_fee_note")
+
+  freightAmount        Decimal  @default(0) @map("freight_amount") @db.Decimal(18, 2)
+  freightCurrency      String   @default("THB") @map("freight_currency") @db.Char(3)
+  freightFxRateToThb   Decimal  @default(1) @map("freight_fx_rate_to_thb") @db.Decimal(18, 8)
+  freightThb           Decimal? @map("freight_thb") @ignore @db.Decimal(18, 2)
+  insuranceAmount      Decimal  @default(0) @map("insurance_amount") @db.Decimal(18, 2)
+  insuranceCurrency    String   @default("THB") @map("insurance_currency") @db.Char(3)
+  insuranceFxRateToThb Decimal  @default(1) @map("insurance_fx_rate_to_thb") @db.Decimal(18, 8)
+  insuranceThb         Decimal? @map("insurance_thb") @ignore @db.Decimal(18, 2)
+
+  hsCode          String?       @map("hs_code")
+  originCountry   String        @default("CN") @map("origin_country") @db.Char(2)
+  dutyBasisMethod DutyBasisKind @default(cif) @map("duty_basis_method")
+  dutyBasisThb    Decimal       @map("duty_basis_thb") @db.Decimal(18, 2)
+  dutyRate        Decimal       @default(0) @map("duty_rate") @db.Decimal(9, 6)
+  dutyAmountThb   Decimal?      @map("duty_amount_thb") @ignore @db.Decimal(18, 2)
+  dutyBasisNote   String?       @map("duty_basis_note")
+
+  exciseAmountThb Decimal  @default(0) @map("excise_amount_thb") @db.Decimal(18, 2)
+  vatRate         Decimal  @default(0.07) @map("vat_rate") @db.Decimal(9, 6)
+  vatAmountThb    Decimal? @map("vat_amount_thb") @ignore @db.Decimal(18, 2)
+
+  otherChargesThb  Decimal  @default(0) @map("other_charges_thb") @db.Decimal(18, 2)
+  otherChargesNote String?  @map("other_charges_note")
+  landedCostThb    Decimal? @map("landed_cost_thb") @ignore @db.Decimal(18, 2)
+
+  shippedOn DateTime? @map("shipped_on") @db.Date
+  arrivedOn DateTime? @map("arrived_on") @db.Date
+  notes     String?
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Restrict, map: "orders_engagement_id_fkey")
+
+  @@index([status], map: "orders_status_idx")
+  @@index([hsCode], map: "orders_hs_code_idx")
+  @@map("orders")
+  @@schema("sawadee")
+}
+
+model Inspection {
+  id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  engagementId      String           @unique(map: "inspections_engagement_id_key") @map("engagement_id") @db.Uuid
+  inspectionType    InspectionKind   @map("inspection_type")
+  scheduledOn       DateTime         @map("scheduled_on") @db.Date
+  completedOn       DateTime?        @map("completed_on") @db.Date
+  result            InspectionResult @default(pending)
+  inspectorName     String?          @map("inspector_name")
+  inspectionCompany String?          @map("inspection_company")
+  reportNo          String?          @map("report_no")
+  reportFileUrl     String?          @map("report_file_url")
+  sampleSize        Int?             @map("sample_size")
+  aql               Decimal?         @db.Decimal(6, 3)
+  criticalDefects   Int              @default(0) @map("critical_defects")
+  majorDefects      Int              @default(0) @map("major_defects")
+  minorDefects      Int              @default(0) @map("minor_defects")
+  notes             String?
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade, map: "inspections_engagement_id_fkey")
+
+  @@map("inspections")
+  @@schema("sawadee")
+}
+
+model Declaration {
+  id                        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  engagementId              String   @unique(map: "declarations_engagement_id_key") @map("engagement_id") @db.Uuid
+  factoryId                 String   @map("factory_id") @db.Uuid
+  declarationNo             String?  @unique(map: "declarations_declaration_no_key") @map("declaration_no")
+  noRebateYn                String   @map("no_rebate_yn") @db.Char(1)
+  declaredOn                DateTime @map("declared_on") @db.Date
+  evidenceFileUrl           String   @map("evidence_file_url")
+  evidenceSha256            String?  @map("evidence_sha256") @db.Char(64)
+  evidenceUploadedAt        DateTime @default(now()) @map("evidence_uploaded_at") @db.Timestamptz(6)
+  signatoryName             String?  @map("signatory_name")
+  signatoryTitle            String?  @map("signatory_title")
+  factoryRepresentativeName String?  @map("factory_representative_name")
+  receivedBy                String?  @map("received_by")
+  notes                     String?
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  // The database FK is composite: (engagement_id, factory_id) ->
+  // engagements(id, factory_id). Prisma cannot model a 1:1 composite relation
+  // whose child side only has a unique on engagement_id, so the client
+  // relation uses engagement_id; the SQL migration keeps the composite FK.
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Restrict, map: "declarations_engagement_factory_fk")
+
+  @@index([noRebateYn], map: "declarations_no_rebate_idx")
+  @@index([declaredOn], map: "declarations_declared_on_idx")
+  @@map("declarations")
+  @@schema("sawadee")
+}

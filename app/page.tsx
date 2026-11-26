@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useEffect,
   useMemo,
   useState,
   type ComponentProps,
@@ -17,6 +16,22 @@ import {
   VAT_RATE,
   type LandedCostValues,
 } from "@/app/_lib/landed-cost";
+
+type SaveState = "idle" | "saving" | "success" | "error";
+
+type SaveResponse = {
+  ok?: boolean;
+  error?: string;
+  engagement?: {
+    id: string;
+    engagementNo: string;
+    status: string;
+  };
+  order?: {
+    id: string;
+    orderNo: string;
+  };
+};
 
 type TextFieldProps = {
   id: string;
@@ -105,19 +120,11 @@ export default function EngagementRecordPage() {
   const [costs, setCosts] = useState<LandedCostValues>({
     ...initialLandedCostValues,
   });
-  const [saved, setSaved] = useState(false);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
   const totals = useMemo(() => calculateLandedCost(costs), [costs]);
-
-  useEffect(() => {
-    if (!saved) {
-      return;
-    }
-
-    const timeout = window.setTimeout(() => setSaved(false), 4000);
-
-    return () => window.clearTimeout(timeout);
-  }, [saved]);
+  const isSaving = saveState === "saving";
 
   const handleCostChange = (
     field: keyof LandedCostValues,
@@ -126,7 +133,14 @@ export default function EngagementRecordPage() {
     setCosts((previous) => ({ ...previous, [field]: value }));
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleFormInput = () => {
+    if (saveState === "success" || saveState === "error") {
+      setSaveState("idle");
+      setSaveMessage(null);
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const payload = {
@@ -152,11 +166,46 @@ export default function EngagementRecordPage() {
       },
     };
 
-    console.log(
-      "Sawadee engagement record:",
-      JSON.stringify(payload, null, 2),
-    );
-    setSaved(true);
+    setSaveState("saving");
+    setSaveMessage(null);
+
+    try {
+      const response = await fetch("/api/engagements", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const result = (await response.json().catch(() => null)) as
+        | SaveResponse
+        | null;
+
+      if (!response.ok) {
+        throw new Error(
+          result?.error ??
+            "The engagement could not be saved. Check the database connection and try again.",
+        );
+      }
+
+      const engagementNo = result?.engagement?.engagementNo;
+      const orderNo = result?.order?.orderNo;
+
+      setSaveState("success");
+      setSaveMessage(
+        engagementNo
+          ? `Saved ${engagementNo}${orderNo ? ` · ${orderNo}` : ""}.`
+          : "Engagement saved to PostgreSQL.",
+      );
+    } catch (error) {
+      setSaveState("error");
+      setSaveMessage(
+        error instanceof Error
+          ? error.message
+          : "The engagement could not be saved. Please try again.",
+      );
+    }
   };
 
   return (
@@ -197,7 +246,13 @@ export default function EngagementRecordPage() {
               <span className="eyebrow">Field record / 001</span>
               <span className="status-pill">
                 <span className="status-dot" aria-hidden="true" />
-                Local draft
+                {saveState === "saving"
+                  ? "Saving"
+                  : saveState === "success"
+                    ? "Saved"
+                    : saveState === "error"
+                      ? "Not saved"
+                      : "Unsaved"}
               </span>
             </div>
 
@@ -219,7 +274,12 @@ export default function EngagementRecordPage() {
             </div>
           </section>
 
-          <form id="engagement-form" onSubmit={handleSubmit} className="mt-8">
+          <form
+            id="engagement-form"
+            onSubmit={handleSubmit}
+            onInput={handleFormInput}
+            className="mt-8"
+          >
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:gap-6">
               <section
                 className="panel animate-rise"
@@ -299,8 +359,8 @@ export default function EngagementRecordPage() {
                     i
                   </span>
                   <p className="text-[11px] leading-5 text-sage/60">
-                    This is a local draft. Until PostgreSQL is connected, Save
-                    prints the complete record to your browser console.
+                    Save sends the engagement, factory, negotiation, and landed
+                    cost to PostgreSQL through <code>/api/engagements</code>.
                   </p>
                 </div>
               </section>
@@ -318,7 +378,7 @@ export default function EngagementRecordPage() {
 
             <footer className="mt-8 flex flex-col gap-2 border-t border-line/60 pt-5 font-mono text-[9px] uppercase tracking-[0.16em] text-sage/40 sm:flex-row sm:items-center sm:justify-between">
               <p>If it&apos;s not in the database, it didn&apos;t happen.</p>
-              <p>Local draft · No data leaves this browser yet</p>
+              <p>PostgreSQL-backed · Saved on submit</p>
             </footer>
 
             <div className="mt-6 hidden items-center justify-between gap-6 border-t border-line/60 pt-6 lg:flex">
@@ -327,15 +387,22 @@ export default function EngagementRecordPage() {
                   Ready to record
                 </p>
                 <p className="mt-1 text-sm text-sage/70">
-                  The full brief and cost breakdown will print to the console.
+                  The full brief and cost breakdown are saved to PostgreSQL.
                 </p>
               </div>
               <button
                 type="submit"
                 form="engagement-form"
+                disabled={isSaving || saveState === "success"}
                 className="save-button group min-w-[13rem]"
               >
-                <span>{saved ? "Saved to console" : "Save Engagement"}</span>
+                <span>
+                  {isSaving
+                    ? "Saving…"
+                    : saveState === "success"
+                      ? "Saved"
+                      : "Save Engagement"}
+                </span>
                 <svg
                   viewBox="0 0 20 20"
                   fill="none"
@@ -356,18 +423,30 @@ export default function EngagementRecordPage() {
         </main>
       </div>
 
-      {saved ? (
+      {saveMessage ? (
         <div
-          className="animate-toast fixed inset-x-4 bottom-24 z-50 mx-auto max-w-md border border-lichen/30 bg-[#101b13] px-4 py-3 shadow-2xl sm:bottom-28 lg:top-6 lg:right-6 lg:bottom-auto lg:left-auto lg:mx-0"
-          role="status"
+          className={`animate-toast fixed inset-x-4 bottom-24 z-50 mx-auto max-w-md border bg-[#101b13] px-4 py-3 shadow-2xl sm:bottom-28 lg:top-6 lg:right-6 lg:bottom-auto lg:left-auto lg:mx-0 ${
+            saveState === "error"
+              ? "border-[#ff8b7a]/40"
+              : "border-lichen/30"
+          }`}
+          role={saveState === "error" ? "alert" : "status"}
           aria-live="polite"
         >
-          <div className="flex items-center gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-lichen font-mono text-xs font-bold text-void">
-              ✓
+          <div className="flex items-start gap-3">
+            <span
+              className={`grid h-6 w-6 shrink-0 place-items-center rounded-full font-mono text-xs font-bold text-void ${
+                saveState === "error" ? "bg-[#ff8b7a]" : "bg-lichen"
+              }`}
+            >
+              {saveState === "error" ? "!" : "✓"}
             </span>
-            <p className="text-sm text-bone">
-              Engagement logged to console.
+            <p
+              className={`text-sm ${
+                saveState === "error" ? "text-[#ffb4a8]" : "text-bone"
+              }`}
+            >
+              {saveMessage}
             </p>
           </div>
         </div>
@@ -390,9 +469,16 @@ export default function EngagementRecordPage() {
           <button
             type="submit"
             form="engagement-form"
+            disabled={isSaving || saveState === "success"}
             className="save-button group"
           >
-            <span>{saved ? "Saved to console" : "Save Engagement"}</span>
+            <span>
+              {isSaving
+                ? "Saving…"
+                : saveState === "success"
+                  ? "Saved"
+                  : "Save Engagement"}
+            </span>
             <svg
               viewBox="0 0 20 20"
               fill="none"
